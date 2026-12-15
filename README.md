@@ -8,6 +8,9 @@ Uma API de lista de tarefas feita com **C# + ASP.NET Core (Minimal API)** no **.
 - **Filtro por status**: `GET /tarefas?concluida=true` (ou `false`).
 - **Alternar conclusão**: `PATCH /tarefas/<id>/concluir`.
 - **Validação**: título obrigatório (`400` com mensagem), não encontrado (`404`).
+- **Prioridade** (Baixa/Media/Alta) e **data limite** (`yyyy-MM-dd`) em cada tarefa; filtros `?prioridade=Alta`, `?busca=...` e `?vencidas=true` (pendentes com prazo passado).
+- **Ordenação** com `?ordenar=prioridade` ou `?ordenar=prazo`.
+- **Resumo** em `GET /tarefas/resumo`: totais, concluídas, pendentes, vencidas e contagem por prioridade.
 - Concorrência segura com `ConcurrentDictionary<int, Tarefa>` e records imutáveis (`with` para atualizações).
 
 ## Tecnologias

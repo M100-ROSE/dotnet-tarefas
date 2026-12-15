@@ -22,4 +22,7 @@ jobs:
           curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Estudar física"}'
           curl --fail http://127.0.0.1:5199/tarefas
           curl --fail -X PATCH http://127.0.0.1:5199/tarefas/1/concluir
+          curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Prova atrasada","prioridade":"alta","dataLimite":"2026-12-01"}'
+          curl --fail "http://127.0.0.1:5199/tarefas?vencidas=true"
+          curl --fail http://127.0.0.1:5199/tarefas/resumo
           kill %1
