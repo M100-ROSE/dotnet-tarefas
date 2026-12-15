@@ -25,4 +25,9 @@ jobs:
           curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Prova atrasada","prioridade":"alta","dataLimite":"2026-12-01"}'
           curl --fail "http://127.0.0.1:5199/tarefas?vencidas=true"
           curl --fail http://127.0.0.1:5199/tarefas/resumo
+          curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Revisar prova","etiquetas":["estudo","prova"]}'
+          curl --fail "http://127.0.0.1:5199/tarefas?tag=estudo"
+          curl --fail http://127.0.0.1:5199/tarefas/etiquetas
+          curl --fail -X POST http://127.0.0.1:5199/tarefas/concluir-todas
+          curl --fail -X DELETE http://127.0.0.1:5199/tarefas/concluidas
           kill %1

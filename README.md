@@ -11,6 +11,8 @@ Uma API de lista de tarefas feita com **C# + ASP.NET Core (Minimal API)** no **.
 - **Prioridade** (Baixa/Media/Alta) e **data limite** (`yyyy-MM-dd`) em cada tarefa; filtros `?prioridade=Alta`, `?busca=...` e `?vencidas=true` (pendentes com prazo passado).
 - **Ordenação** com `?ordenar=prioridade` ou `?ordenar=prazo`.
 - **Resumo** em `GET /tarefas/resumo`: totais, concluídas, pendentes, vencidas e contagem por prioridade.
+- **Etiquetas** 🏷️: campo `etiquetas` (máx. 10, 30 caracteres cada, sem repetição) com filtro `?tag=estudo` (ignora caixa), listagem com contagem em `GET /tarefas/etiquetas` e `etiquetasDistintas` no resumo.
+- **Ações em lote**: `POST /tarefas/concluir-todas` conclui todas as pendentes de uma vez; `DELETE /tarefas/concluidas` apaga todas as concluídas — ambas retornam quantas tarefas foram afetadas.
 - Concorrência segura com `ConcurrentDictionary<int, Tarefa>` e records imutáveis (`with` para atualizações).
 
 ## Tecnologias

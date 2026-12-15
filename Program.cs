@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 
 // Lista de Tarefas do M-1000 — ASP.NET Core Minimal API (.NET 10)
-// CRUD de tarefas em memória com prioridade, prazo, filtros, ordenação e resumo.
+// CRUD de tarefas em memória com prioridade, prazo, etiquetas, filtros, ordenação, resumo e ações em lote.
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -34,8 +34,22 @@ int PesoPrioridade(string prioridade) => prioridade switch
     _ => 2,
 };
 
-// Valida título/prioridade/prazo e monta a tarefa (para POST).
-Result<Tarefa> ValidarECriar(string? titulo, string? descricao, string? prioridade, string? dataLimite)
+string[] NormalizarEtiquetas(string[]? etiquetas)
+{
+    if (etiquetas is null) return [];
+    var vistas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var resultado = new List<string>();
+    foreach (var item in etiquetas)
+    {
+        var limpa = item?.Trim() ?? string.Empty;
+        if (limpa.Length > 0 && vistas.Add(limpa))
+            resultado.Add(limpa);
+    }
+    return [.. resultado];
+}
+
+// Valida título/prioridade/prazo/etiquetas e monta a tarefa (para POST).
+Result<Tarefa> ValidarECriar(string? titulo, string? descricao, string? prioridade, string? dataLimite, string[]? etiquetas)
 {
     if (string.IsNullOrWhiteSpace(titulo))
         return Result<Tarefa>.Falha("Informe o título da tarefa.");
@@ -44,8 +58,13 @@ Result<Tarefa> ValidarECriar(string? titulo, string? descricao, string? priorida
         return Result<Tarefa>.Falha("Prioridade inválida. Use Baixa, Media ou Alta.");
     if (dataLimite is not null && !DataValida(dataLimite))
         return Result<Tarefa>.Falha("Data limite inválida. Use o formato yyyy-MM-dd.");
+    if (etiquetas is { Length: > 10 })
+        return Result<Tarefa>.Falha("No máximo 10 etiquetas por tarefa.");
+    var etiquetasOk = NormalizarEtiquetas(etiquetas);
+    if (etiquetasOk.Any(e => e.Length > 30))
+        return Result<Tarefa>.Falha("Cada etiqueta pode ter no máximo 30 caracteres.");
     return Result<Tarefa>.Ok(new Tarefa(
-        ++proximoId, titulo.Trim(), (descricao ?? string.Empty).Trim(), false, prioridadeOk, dataLimite));
+        ++proximoId, titulo.Trim(), (descricao ?? string.Empty).Trim(), false, prioridadeOk, dataLimite, etiquetasOk));
 }
 
 app.MapGet("/saude", () => Results.Ok(new { status = "ok", servico = "dotnet-tarefas" }));
@@ -65,14 +84,54 @@ app.MapGet("/tarefas/resumo", () =>
             Media = todas.Count(t => t.Prioridade == "Media"),
             Baixa = todas.Count(t => t.Prioridade == "Baixa"),
         },
+        etiquetasDistintas = todas
+            .SelectMany(t => t.Etiquetas)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count(),
     });
 });
 
-app.MapGet("/tarefas", (bool? concluida, string? prioridade, string? busca, bool? vencidas, string? ordenar) =>
+app.MapGet("/tarefas/etiquetas", () =>
+{
+    var contagem = tarefas.Values
+        .SelectMany(t => t.Etiquetas)
+        .GroupBy(e => e, StringComparer.OrdinalIgnoreCase)
+        .Select(g => new { etiqueta = g.Key, total = g.Count() })
+        .OrderBy(x => x.etiqueta, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+    return Results.Ok(new { etiquetas = contagem });
+});
+
+app.MapPost("/tarefas/concluir-todas", () =>
+{
+    var alteradas = 0;
+    foreach (var atual in tarefas.Values)
+    {
+        if (atual.Concluida) continue;
+        tarefas[atual.Id] = atual with { Concluida = true };
+        alteradas++;
+    }
+    return Results.Ok(new { concluidas = alteradas });
+});
+
+app.MapDelete("/tarefas/concluidas", () =>
+{
+    var removidas = 0;
+    foreach (var atual in tarefas.Values)
+    {
+        if (atual.Concluida && tarefas.TryRemove(atual.Id, out _))
+            removidas++;
+    }
+    return Results.Ok(new { removidas });
+});
+
+app.MapGet("/tarefas", (bool? concluida, string? prioridade, string? busca, bool? vencidas, string? ordenar, string? tag) =>
 {
     IEnumerable<Tarefa> lista = tarefas.Values;
     if (concluida.HasValue)
         lista = lista.Where(t => t.Concluida == concluida.Value);
+    if (!string.IsNullOrWhiteSpace(tag))
+        lista = lista.Where(t => t.Etiquetas.Any(e => string.Equals(e, tag.Trim(), StringComparison.OrdinalIgnoreCase)));
     if (prioridade is not null && NormalizarPrioridade(prioridade) is { } p)
         lista = lista.Where(t => t.Prioridade == p);
     if (!string.IsNullOrWhiteSpace(busca))
@@ -98,7 +157,7 @@ app.MapGet("/tarefas/{id:int}", (int id) =>
 
 app.MapPost("/tarefas", (TituloRequest req) =>
 {
-    var resultado = ValidarECriar(req.Titulo, req.Descricao, req.Prioridade, req.DataLimite);
+    var resultado = ValidarECriar(req.Titulo, req.Descricao, req.Prioridade, req.DataLimite, req.Etiquetas);
     if (resultado.Erro is not null)
         return Results.BadRequest(new { erro = resultado.Erro });
     tarefas[resultado.Valor!.Id] = resultado.Valor;
@@ -122,6 +181,11 @@ app.MapPut("/tarefas/{id:int}", (int id, TituloRequest req) =>
     }
     if (req.DataLimite is not null && !DataValida(req.DataLimite))
         return Results.BadRequest(new { erro = "Data limite inválida. Use o formato yyyy-MM-dd." });
+    if (req.Etiquetas is { Length: > 10 })
+        return Results.BadRequest(new { erro = "No máximo 10 etiquetas por tarefa." });
+    var etiquetasOk = NormalizarEtiquetas(req.Etiquetas);
+    if (etiquetasOk.Any(e => e.Length > 30))
+        return Results.BadRequest(new { erro = "Cada etiqueta pode ter no máximo 30 caracteres." });
 
     var atualizada = atual with
     {
@@ -129,6 +193,7 @@ app.MapPut("/tarefas/{id:int}", (int id, TituloRequest req) =>
         Descricao = (req.Descricao ?? atual.Descricao).Trim(),
         Prioridade = prioridadeOk,
         DataLimite = req.DataLimite ?? atual.DataLimite,
+        Etiquetas = req.Etiquetas is null ? atual.Etiquetas : etiquetasOk,
     };
     tarefas[id] = atualizada;
     return Results.Ok(atualizada);
@@ -150,9 +215,9 @@ app.MapDelete("/tarefas/{id:int}", (int id) =>
 
 app.Run();
 
-public record Tarefa(int Id, string Titulo, string Descricao, bool Concluida, string Prioridade, string? DataLimite);
+public record Tarefa(int Id, string Titulo, string Descricao, bool Concluida, string Prioridade, string? DataLimite, string[] Etiquetas);
 
-public record TituloRequest(string? Titulo, string? Descricao, string? Prioridade, string? DataLimite);
+public record TituloRequest(string? Titulo, string? Descricao, string? Prioridade, string? DataLimite, string[]? Etiquetas);
 
 public record Result<T>(T? Valor, string? Erro)
 {
