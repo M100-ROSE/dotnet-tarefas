@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet build
+      - name: Smoke test da API
+        run: |
+          dotnet run --urls http://127.0.0.1:5199 &
+          sleep 5
+          curl --fail http://127.0.0.1:5199/saude
+          curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Estudar física"}'
+          curl --fail http://127.0.0.1:5199/tarefas
+          curl --fail -X PATCH http://127.0.0.1:5199/tarefas/1/concluir
+          kill %1
