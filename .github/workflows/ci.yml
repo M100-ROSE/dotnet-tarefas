@@ -14,9 +14,11 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - run: dotnet build
+      - name: Testes xUnit
+        run: dotnet test
       - name: Smoke test da API
         run: |
-          dotnet run --urls http://127.0.0.1:5199 &
+          dotnet run --project dotnet-tarefas.csproj --urls http://127.0.0.1:5199 &
           sleep 5
           curl --fail http://127.0.0.1:5199/saude
           curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Estudar física"}'
@@ -25,6 +27,7 @@ jobs:
           curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Prova atrasada","prioridade":"alta","dataLimite":"2026-12-01"}'
           curl --fail "http://127.0.0.1:5199/tarefas?vencidas=true"
           curl --fail http://127.0.0.1:5199/tarefas/resumo
+          curl --fail "http://127.0.0.1:5199/relatorios/semanal?data=2026-12-15"
           curl --fail -X POST http://127.0.0.1:5199/tarefas -H "Content-Type: application/json" -d '{"titulo":"Revisar prova","etiquetas":["estudo","prova"]}'
           curl --fail "http://127.0.0.1:5199/tarefas?tag=estudo"
           curl --fail http://127.0.0.1:5199/tarefas/etiquetas

@@ -7,4 +7,11 @@
     <RootNamespace>dotnet_tarefas</RootNamespace>
   </PropertyGroup>
 
+  <!-- Os testes ficam numa pasta aninhada; sem isto o glob padrão incluiria os .cs deles aqui. -->
+  <ItemGroup>
+    <Compile Remove="dotnet-tarefas.Tests\**\*.cs" />
+    <Content Remove="dotnet-tarefas.Tests\**\*" />
+    <None Remove="dotnet-tarefas.Tests\**\*" />
+  </ItemGroup>
+
 </Project>

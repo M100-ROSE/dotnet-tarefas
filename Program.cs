@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 
 // Lista de Tarefas do M-1000 — ASP.NET Core Minimal API (.NET 10)
-// CRUD de tarefas em memória com prioridade, prazo, etiquetas, filtros, ordenação, resumo e ações em lote.
+// CRUD de tarefas em memória com prioridade, prazo/vencimento, etiquetas, filtros, ordenação, resumo, relatório semanal e ações em lote.
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -64,7 +64,8 @@ Result<Tarefa> ValidarECriar(string? titulo, string? descricao, string? priorida
     if (etiquetasOk.Any(e => e.Length > 30))
         return Result<Tarefa>.Falha("Cada etiqueta pode ter no máximo 30 caracteres.");
     return Result<Tarefa>.Ok(new Tarefa(
-        ++proximoId, titulo.Trim(), (descricao ?? string.Empty).Trim(), false, prioridadeOk, dataLimite, etiquetasOk));
+        ++proximoId, titulo.Trim(), (descricao ?? string.Empty).Trim(), false, prioridadeOk, dataLimite, etiquetasOk,
+        DateOnly.FromDateTime(DateTime.Today), null));
 }
 
 app.MapGet("/saude", () => Results.Ok(new { status = "ok", servico = "dotnet-tarefas" }));
@@ -91,6 +92,18 @@ app.MapGet("/tarefas/resumo", () =>
     });
 });
 
+// Relatório da semana (segunda a domingo) da data informada; sem data, usa hoje.
+// Aceita ?data=AAAA-MM-DD (alias ?dataReferencia=) e responde 400 para formato inválido.
+app.MapGet("/relatorios/semanal", (string? data, string? dataReferencia) =>
+{
+    var referenciaTexto = !string.IsNullOrWhiteSpace(data) ? data.Trim() : dataReferencia?.Trim();
+    if (string.IsNullOrWhiteSpace(referenciaTexto))
+        return Results.Ok(CalculadoraRelatorioSemanal.Gerar(tarefas.Values, DateOnly.FromDateTime(DateTime.Today)));
+    if (!DateOnly.TryParseExact(referenciaTexto, "yyyy-MM-dd", out var referencia))
+        return Results.BadRequest(new { erro = "Data inválida. Use o formato yyyy-MM-dd." });
+    return Results.Ok(CalculadoraRelatorioSemanal.Gerar(tarefas.Values, referencia));
+});
+
 app.MapGet("/tarefas/etiquetas", () =>
 {
     var contagem = tarefas.Values
@@ -108,7 +121,7 @@ app.MapPost("/tarefas/concluir-todas", () =>
     foreach (var atual in tarefas.Values)
     {
         if (atual.Concluida) continue;
-        tarefas[atual.Id] = atual with { Concluida = true };
+        tarefas[atual.Id] = atual with { Concluida = true, ConcluidaEm = DateOnly.FromDateTime(DateTime.Today) };
         alteradas++;
     }
     return Results.Ok(new { concluidas = alteradas });
@@ -132,8 +145,13 @@ app.MapGet("/tarefas", (bool? concluida, string? prioridade, string? busca, bool
         lista = lista.Where(t => t.Concluida == concluida.Value);
     if (!string.IsNullOrWhiteSpace(tag))
         lista = lista.Where(t => t.Etiquetas.Any(e => string.Equals(e, tag.Trim(), StringComparison.OrdinalIgnoreCase)));
-    if (prioridade is not null && NormalizarPrioridade(prioridade) is { } p)
+    if (!string.IsNullOrWhiteSpace(prioridade))
+    {
+        var p = NormalizarPrioridade(prioridade);
+        if (p is null)
+            return Results.BadRequest(new { erro = "Prioridade inválida. Use Baixa, Media ou Alta." });
         lista = lista.Where(t => t.Prioridade == p);
+    }
     if (!string.IsNullOrWhiteSpace(busca))
         lista = lista.Where(t =>
             t.Titulo.Contains(busca, StringComparison.OrdinalIgnoreCase)
@@ -157,7 +175,8 @@ app.MapGet("/tarefas/{id:int}", (int id) =>
 
 app.MapPost("/tarefas", (TituloRequest req) =>
 {
-    var resultado = ValidarECriar(req.Titulo, req.Descricao, req.Prioridade, req.DataLimite, req.Etiquetas);
+    // "vencimento" é alias de "dataLimite" (o prazo); dataLimite tem precedência se ambos vierem.
+    var resultado = ValidarECriar(req.Titulo, req.Descricao, req.Prioridade, req.DataLimite ?? req.Vencimento, req.Etiquetas);
     if (resultado.Erro is not null)
         return Results.BadRequest(new { erro = resultado.Erro });
     tarefas[resultado.Valor!.Id] = resultado.Valor;
@@ -179,7 +198,8 @@ app.MapPut("/tarefas/{id:int}", (int id, TituloRequest req) =>
             return Results.BadRequest(new { erro = "Prioridade inválida. Use Baixa, Media ou Alta." });
         prioridadeOk = normalizada;
     }
-    if (req.DataLimite is not null && !DataValida(req.DataLimite))
+    var dataLimiteInformada = req.DataLimite ?? req.Vencimento;
+    if (dataLimiteInformada is not null && !DataValida(dataLimiteInformada))
         return Results.BadRequest(new { erro = "Data limite inválida. Use o formato yyyy-MM-dd." });
     if (req.Etiquetas is { Length: > 10 })
         return Results.BadRequest(new { erro = "No máximo 10 etiquetas por tarefa." });
@@ -192,7 +212,7 @@ app.MapPut("/tarefas/{id:int}", (int id, TituloRequest req) =>
         Titulo = req.Titulo.Trim(),
         Descricao = (req.Descricao ?? atual.Descricao).Trim(),
         Prioridade = prioridadeOk,
-        DataLimite = req.DataLimite ?? atual.DataLimite,
+        DataLimite = dataLimiteInformada ?? atual.DataLimite,
         Etiquetas = req.Etiquetas is null ? atual.Etiquetas : etiquetasOk,
     };
     tarefas[id] = atualizada;
@@ -203,7 +223,12 @@ app.MapPatch("/tarefas/{id:int}/concluir", (int id) =>
 {
     if (!tarefas.TryGetValue(id, out var atual))
         return Results.NotFound(new { erro = "Tarefa não encontrada." });
-    var atualizada = atual with { Concluida = !atual.Concluida };
+    var concluindo = !atual.Concluida;
+    var atualizada = atual with
+    {
+        Concluida = concluindo,
+        ConcluidaEm = concluindo ? DateOnly.FromDateTime(DateTime.Today) : null,
+    };
     tarefas[id] = atualizada;
     return Results.Ok(atualizada);
 });
@@ -215,12 +240,28 @@ app.MapDelete("/tarefas/{id:int}", (int id) =>
 
 app.Run();
 
-public record Tarefa(int Id, string Titulo, string Descricao, bool Concluida, string Prioridade, string? DataLimite, string[] Etiquetas);
+public record Tarefa(
+    int Id,
+    string Titulo,
+    string Descricao,
+    bool Concluida,
+    string Prioridade,
+    string? DataLimite,
+    string[] Etiquetas,
+    DateOnly CriadaEm = default,
+    DateOnly? ConcluidaEm = null)
+{
+    // Alias de DataLimite (o vencimento/prazo da tarefa), só de leitura.
+    public string? Vencimento => DataLimite;
+}
 
-public record TituloRequest(string? Titulo, string? Descricao, string? Prioridade, string? DataLimite, string[]? Etiquetas);
+public record TituloRequest(string? Titulo, string? Descricao, string? Prioridade, string? DataLimite, string[]? Etiquetas, string? Vencimento = null);
 
 public record Result<T>(T? Valor, string? Erro)
 {
     public static Result<T> Ok(T valor) => new(valor, null);
     public static Result<T> Falha(string erro) => new(default, erro);
 }
+
+// Visível para os testes de integração (WebApplicationFactory<Program>).
+public partial class Program { }
